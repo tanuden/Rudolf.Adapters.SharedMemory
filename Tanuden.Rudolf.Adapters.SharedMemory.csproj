@@ -2,11 +2,12 @@
 
     <PropertyGroup>
         <PackageId>Tanuden.Rudolf.Adapters.SharedMemory</PackageId>
-        <Description>Generic memory-mapped-file adapter for the Rudolf wire schema. Binds to a paired producer MMF (frame + profile channels) whose names the consumer supplies.</Description>
+        <Description>Generic memory-mapped-file adapter for the Rudolf wire schema. Binds to a
+            paired producer MMF (frame + profile channels) whose names the consumer supplies.</Description>
 
-        <!-- net10.0 (not net10.0-windows): the producer transport uses Windows-only named MMFs +
-             MemoryMappedFileRights, but we keep the platform-neutral TFM and satisfy CA1416 with an
-             assembly-level [SupportedOSPlatform("windows")] (see Properties/AssemblyInfo.cs). -->
+        <!-- net10.0, not net10.0-windows: CA1416 is satisfied by [SupportedOSPlatform("windows")]
+        in
+             Properties/AssemblyInfo.cs. -->
         <TargetFramework>net10.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
@@ -16,7 +17,7 @@
 
         <Version>1.0.0</Version>
 
-        <Copyright>© 2026 Tanukigawa Railway (Haruyuki Tanukiji). All rights reserved. 無断複製・改変・再配布を禁じます。</Copyright>
+        <Copyright>© 2026 Tanukigawa Railway (Haruyuki Tanukiji)</Copyright>
     </PropertyGroup>
 
     <PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
@@ -33,7 +34,7 @@
     <ItemGroup>
         <!-- The consumer side needs only MemoryMappedFile (BCL) plus the Rudolf wire types.
              Unlike the TrainCrew adapter there is no proprietary host SDK to reference here. -->
-        <ProjectReference Include="..\Rudolf\dotnet\src\Tanuden.Rudolf\Tanuden.Rudolf.csproj"/>
+        <ProjectReference Include="..\Rudolf\dotnet\src\Tanuden.Rudolf\Tanuden.Rudolf.csproj" />
     </ItemGroup>
 
 </Project>

@@ -1,10 +1,4 @@
 <Project>
-
-  <!-- Strict build for the Rudolf reference adapters: warnings fail the build, and code-style
-       rules are enforced during compilation. No default TFM / central package management here;
-       the adapter targets net10.0 explicitly in its .csproj. (Restores the strictness previously
-       provided by the shared Tanuden.Rudolf.Adapters/ props before the adapters were split into
-       independent trees.) -->
   <PropertyGroup>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
