@@ -11,18 +11,12 @@ namespace Tanuden.Rudolf.Adapters.SharedMemory.Internal;
 ///         host ever polls from multiple threads, callers must serialise access to a channel.
 ///     </para>
 /// </summary>
-internal sealed class MmfChannel : IDisposable
+internal sealed class MmfChannel(string name) : IDisposable
 {
-    private readonly string _name;
     private long _lastAdvanceUtcTicks; // wall-clock of the last generation advance; 0 = never
 
     private MemoryMappedFile? _mmf;
     private MemoryMappedViewAccessor? _view;
-
-    public MmfChannel(string name)
-    {
-        _name = name;
-    }
 
     /// <summary>True once the MMF exists and a view is mapped.</summary>
     public bool IsOpen => _view != null;
@@ -36,7 +30,7 @@ internal sealed class MmfChannel : IDisposable
     /// </summary>
     public string? LastError { get; private set; }
 
-    /// <summary>Wall-clock of the last generation advance, or null if the channel never produced a frame.</summary>
+    /// <summary>Clock for the last generation advance, or null if the channel never produced a frame.</summary>
     public DateTimeOffset? LastAdvanceUtc =>
         _lastAdvanceUtcTicks == 0 ? null : new DateTimeOffset(_lastAdvanceUtcTicks, TimeSpan.Zero);
 
@@ -45,11 +39,6 @@ internal sealed class MmfChannel : IDisposable
         Close();
     }
 
-    /// <summary>
-    ///     True when the channel is open and the generation has advanced within <paramref name="timeoutMs" />.
-    ///     Because the kernel keeps the mapping alive while we hold a handle (even after the producer
-    ///     exits), a time-based check is the only reliable signal that the writer is still running.
-    /// </summary>
     public bool IsLive(long timeoutMs)
     {
         if (_view == null || _lastAdvanceUtcTicks == 0) return false;
@@ -68,7 +57,7 @@ internal sealed class MmfChannel : IDisposable
 
         try
         {
-            _mmf = MemoryMappedFile.OpenExisting(_name, MemoryMappedFileRights.Read);
+            _mmf = MemoryMappedFile.OpenExisting(name, MemoryMappedFileRights.Read);
             _view = _mmf.CreateViewAccessor(0, BridgeConstants.MmfCapacityBytes, MemoryMappedFileAccess.Read);
             LastError = null;
             return true;
@@ -119,20 +108,20 @@ internal sealed class MmfChannel : IDisposable
             return buffer;
         }
 
-        // Marks a confirmed generation advance — this timestamp drives IsLive().
+        // Marks a confirmed generation advance; this timestamp drives IsLive().
         void RecordAdvance(ulong stableGeneration)
         {
             LastGeneration = stableGeneration;
             _lastAdvanceUtcTicks = DateTimeOffset.UtcNow.Ticks;
         }
 
-        // Bounded seqlock read. The producer's generation is ODD while a write is in progress and EVEN +
-        // monotonically increasing once stable, so a matching even genA/genB straddling the payload read
-        // proves the payload was not concurrently rewritten.
+        // Bounded seqlock read. The producer's generation is ODD while a write is in progress, then EVEN and
+        // monotonically increasing once stable, so matching even genA/genB values straddling the payload
+        // read prove the payload was not concurrently rewritten.
         //
-        // Retry policy: capped at maxRetries. Too few drops a frame under a benign torn read at the producer's
-        // 20 Hz cadence; an unbounded spin risks livelock if a writer wedges mid-frame. 16 gives ample margin
-        // for a single in-flight write (the writer touches the MMF for microseconds) without spinning forever.
+        // Retry policy: capped at maxRetries. Too few drops frames on benign torn reads at the producer's
+        // 20 Hz cadence; an unbounded spin risks livelock if a writer wedges mid-frame. 16 is plenty for one
+        // in-flight write (the writer touches the MMF for microseconds) without spinning forever.
         const int maxRetries = 16;
         for (var attempt = 0; attempt < maxRetries; attempt++)
         {

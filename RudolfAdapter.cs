@@ -6,15 +6,15 @@ using Tanuden.Rudolf.Json;
 namespace Tanuden.Rudolf.Adapters.SharedMemory;
 
 /// <summary>
-///     Reads Rudolf documents from whichever producer publishes them through this MMF framing and exposes
-///     them as Rudolf documents. The paired bridge performs all sim -> Rudolf translation and writes
-///     finished <see cref="OutputDataFrame" /> / <see cref="SimulatorProfile" /> JSON; this adapter is
-///     purely the reader side of that IPC.
+///     Reader half of the MMF transport: hands back the Rudolf documents a paired producer bridge
+///     publishes. The bridge performs all sim -> Rudolf translation and writes finished
+///     <see cref="OutputDataFrame" /> / <see cref="SimulatorProfile" /> JSON; this class is the reader
+///     side of that IPC.
 ///     <para>
-///         Reads are on-demand with a generation cache: each call does a lock-free seqlock read and only
-///         re-deserialises when the producer's generation counter advances. Liveness is time-based (the
-///         mapping outlives the game while we hold a handle), so <see cref="IsReady" /> reflects whether
-///         the generation has advanced recently rather than merely whether the file is open.
+///         Reads are on-demand with a generation cache: each call does a lock-free seqlock read and
+///         re-deserialises only when the producer's generation counter advances. Liveness is time-based
+///         (the mapping outlives the game while we hold a handle), so <see cref="IsReady" /> tracks
+///         recent producer activity, not just whether the file is open.
 ///     </para>
 ///     <para>Single consumer poll thread assumed; see <see cref="MmfChannel" />.</para>
 /// </summary>
@@ -31,15 +31,12 @@ public sealed class RudolfAdapter : IRudolfAdapter
     private string? _lastDiagramName;
     private double _lastElapsed;
 
-    // Scenario identity is owned here (like the TrainCrew adapter), not taken from the producer: a fresh
-    // id is minted whenever the observed run resets, i.e. sim time runs backwards (scenario restarted) or
-    // the diagram number changes (a different service loaded). The id the producer stamps is overridden so
-    // the host gets one stable key per logical run and re-emits the profile on each transition.
+    // Scenario identity is owned here, not taken from the producer. Since the game is unable to produce this.
     private string _scenarioId = Guid.NewGuid().ToString();
 
     /// <summary>
-    ///     Binds the adapter to an explicit pair of producer MMFs. Names must match the paired writer
-    ///     verbatim, including any <c>Local\</c> scope prefix.
+    ///     Binds the adapter to an explicit pair of producer MMFs. Names must match the producer's exactly,
+    ///     including any <c>Local\</c> scope prefix.
     /// </summary>
     public RudolfAdapter(string frameMmfName, string profileMmfName)
     {
@@ -55,8 +52,6 @@ public sealed class RudolfAdapter : IRudolfAdapter
     /// <inheritdoc />
     public void Start(CancellationToken ct = default)
     {
-        // On-demand model: no background loop. Attempt an eager open so the first poll is warm, but tolerate
-        // the bridge not running yet — each Get* call lazily retries the open.
         _frameChannel.EnsureOpen();
         _profileChannel.EnsureOpen();
     }
@@ -83,21 +78,17 @@ public sealed class RudolfAdapter : IRudolfAdapter
         if (_profileChannel.TryReadFramed(out var payload, out var changed) && changed && payload != null)
             _cachedProfile = Deserialize<SimulatorProfile>(payload) ?? _cachedProfile;
 
-        // Stamp the adapter-owned scenario id so the profile always matches the frames' id (the bridge's own
-        // id is overridden in GetCurrentFrame, which the host calls first each tick, so _scenarioId is current).
         if (_cachedProfile != null) _cachedProfile.ScenarioId = _scenarioId;
 
-        // The profile is written once per scenario, so its generation rarely advances; gate it on the frame
-        // channel's liveness so a closed scenario doesn't keep reporting a stale profile.
+        // The profile is written once per scenario, so its generation rarely advances. Gate on the frame
+        // channel's liveness instead, or a closed scenario would keep reporting a stale profile.
         return _frameChannel.IsLive(BridgeConstants.StalenessTimeoutMs) ? _cachedProfile : null;
     }
 
     /// <inheritdoc />
     public void Dispatch(Command command)
     {
-        // The paired bridge is output-only in v1.0 (no input MMF), so commands cannot reach the sim. This
-        // no-op is intentional; we count drops for diagnostics rather than silently ignoring them. When the
-        // bridge grows an input channel, this is where the command would be framed and written back.
+        // Input commands are not supported.
         Interlocked.Increment(ref _ignoredCommandCount);
     }
 
@@ -128,8 +119,6 @@ public sealed class RudolfAdapter : IRudolfAdapter
         _profileChannel.Dispose();
     }
 
-    // Mints a new scenario id when the run resets: sim time runs backwards (restart) or the diagram number
-    // changes (different service). Mirrors the TrainCrew adapter's diaName-keyed rotation.
     private string ResolveScenarioId(OutputDataFrame frame)
     {
         var elapsed = frame.Time?.Elapsed ?? 0.0;
