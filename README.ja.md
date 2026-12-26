@@ -33,6 +33,8 @@ flowchart LR
 
 スキーマ、`SimulatorProfile`/`OutputDataFrame`の各ドキュメント構造、そして他に利用可能なアダプターの一覧については、そちらをご覧ください。
 
+このアダプターはRudolf 2.xドキュメント（`schemaVersion`のメジャーバージョンが2）を受け入れます。他のスキーマバージョン、`schemaVersion`が欠落しているドキュメント、または`schemaVersion`が文字列でないドキュメントは拒否されます。ドキュメントの`schemaVersion`が拒否された場合、該当するゲッターは`null`を返し、不一致は`bridgeStatus.lastError`に報告されます。
+
 ## インストール
 
 リリースの[.nupkg](https://github.com/tanuden/Rudolf.Adapters.SharedMemory/releases)を参照してください。
@@ -64,13 +66,15 @@ internal static class Program
 
             // Dispatch is part of the IRudolfAdapter contract, but this transport is read-only:
             // commands are counted and dropped, never delivered.
-            adapter.Dispatch(new SetNotchCommand { Value = -1 });
+            adapter.Dispatch(new SetNotchCommand { Value = SetNotchCommand.EB });
         }
 
         adapter.Dispose();
     }
 }
 ```
+
+サンプルでは非常コマンドに`SetNotchCommand.EB`を使用しています。Rudolf 2.0では`-1`が抑速ブレーキ位置を意味する場合があり、非常コマンドではないためです。
 
 ## メモリマップドファイルの仕様
 

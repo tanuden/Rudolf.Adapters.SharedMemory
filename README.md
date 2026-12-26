@@ -37,6 +37,8 @@ This is a consumer adapter. The wire format itself (the spec and the type packag
 Start there for the schema, the `SimulatorProfile`/`OutputDataFrame` document
 shapes, and the list of other available adapters.
 
+This reader accepts Rudolf 2.x documents (`schemaVersion` major version 2). It rejects documents with other schema versions, a missing `schemaVersion`, or a non-string `schemaVersion`. When a document's schema version is rejected, the affected getter returns `null` and the mismatch is reported in `bridgeStatus.lastError`.
+
 ## Installation
 
 Reference the [.nupkg](https://github.com/tanuden/Rudolf.Adapters.SharedMemory/releases) from Releases.
@@ -68,13 +70,15 @@ internal static class Program
 
             // Dispatch is part of the IRudolfAdapter contract, but this transport is read-only:
             // commands are counted and dropped, never delivered.
-            adapter.Dispatch(new SetNotchCommand { Value = -1 });
+            adapter.Dispatch(new SetNotchCommand { Value = SetNotchCommand.EB });
         }
 
         adapter.Dispose();
     }
 }
 ```
+
+Under Rudolf 2.0, `-1` can mean a holding-brake position and is not an emergency command; use `SetNotchCommand.EB` instead.
 
 ## Specifications for the Memory-mapped file
 
