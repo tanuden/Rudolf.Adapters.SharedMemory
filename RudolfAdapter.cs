@@ -20,6 +20,7 @@ namespace Tanuden.Rudolf.Adapters.SharedMemory;
 /// </summary>
 public sealed class RudolfAdapter : IRudolfAdapter
 {
+    private const int SupportedSchemaMajor = 2;
     private readonly MmfChannel _frameChannel;
     private readonly MmfChannel _profileChannel;
 
@@ -27,7 +28,8 @@ public sealed class RudolfAdapter : IRudolfAdapter
     private SimulatorProfile? _cachedProfile;
     private bool _haveScenarioBaseline;
     private long _ignoredCommandCount;
-    private string? _lastDeserializeError;
+    private string? _lastFrameDecodeError;
+    private string? _lastProfileDecodeError;
     private string? _lastDiagramName;
     private double _lastElapsed;
 
@@ -61,11 +63,16 @@ public sealed class RudolfAdapter : IRudolfAdapter
     {
         if (_frameChannel.TryReadFramed(out var payload, out var changed) && changed && payload != null)
         {
-            var frame = Deserialize<OutputDataFrame>(payload);
+            var frame = Deserialize<OutputDataFrame>(payload, out var frameError, out var schemaRejected);
+            _lastFrameDecodeError = frameError;
             if (frame != null)
             {
                 frame.ScenarioId = ResolveScenarioId(frame); // override the bridge's id with our run-derived one
                 _cachedFrame = frame;
+            }
+            else if (schemaRejected)
+            {
+                _cachedFrame = null;
             }
         }
 
@@ -76,7 +83,12 @@ public sealed class RudolfAdapter : IRudolfAdapter
     public SimulatorProfile? GetProfile()
     {
         if (_profileChannel.TryReadFramed(out var payload, out var changed) && changed && payload != null)
-            _cachedProfile = Deserialize<SimulatorProfile>(payload) ?? _cachedProfile;
+        {
+            var profile = Deserialize<SimulatorProfile>(payload, out var profileError, out var schemaRejected);
+            _lastProfileDecodeError = profileError;
+            if (profile != null) _cachedProfile = profile;
+            else if (schemaRejected) _cachedProfile = null;
+        }
 
         if (_cachedProfile != null) _cachedProfile.ScenarioId = _scenarioId;
 
@@ -103,7 +115,7 @@ public sealed class RudolfAdapter : IRudolfAdapter
             LastFrameGeneration = _frameChannel.LastGeneration,
             LastFrameAgeMs = lastAdvance is { } t ? (DateTimeOffset.UtcNow - t).TotalMilliseconds : null,
             IgnoredCommandCount = Interlocked.Read(ref _ignoredCommandCount),
-            LastError = _frameChannel.LastError ?? _profileChannel.LastError ?? _lastDeserializeError
+            LastError = _frameChannel.LastError ?? _profileChannel.LastError ?? _lastFrameDecodeError ?? _lastProfileDecodeError
         };
 
         return new Dictionary<string, JsonElement>
@@ -134,18 +146,55 @@ public sealed class RudolfAdapter : IRudolfAdapter
         return _scenarioId;
     }
 
-    private T? Deserialize<T>(byte[] utf8Json)
+    private T? Deserialize<T>(byte[] utf8Json, out string? error, out bool schemaRejected)
     {
+        error = null;
+        schemaRejected = false;
         try
         {
-            _lastDeserializeError = null;
-            return JsonSerializer.Deserialize<T>(utf8Json, RudolfJson.Options);
+            using var document = JsonDocument.Parse(utf8Json);
+            // Check the raw envelope: the typed SchemaVersion field defaults to Constants.SchemaVersion,
+            // so a missing property would otherwise deserialize as supported.
+            if (!HasSupportedSchemaVersion(document.RootElement, out var schemaError))
+            {
+                error = schemaError;
+                schemaRejected = true;
+                return default;
+            }
+
+            return document.RootElement.Deserialize<T>(RudolfJson.Options);
         }
         catch (JsonException ex)
         {
             // Keep the last good cached value rather than throwing into the host's poll loop.
-            _lastDeserializeError = ex.Message;
+            error = ex.Message;
             return default;
         }
+    }
+
+    private static bool HasSupportedSchemaVersion(JsonElement root, out string error)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            error = "Rudolf document must be a JSON object with schemaVersion 2.x.";
+            return false;
+        }
+
+        if (!root.TryGetProperty("schemaVersion", out var schemaVersion) ||
+            schemaVersion.ValueKind != JsonValueKind.String)
+        {
+            error = "Missing or non-string schemaVersion; expected 2.x.";
+            return false;
+        }
+
+        var rawVersion = schemaVersion.GetString();
+        if (!Version.TryParse(rawVersion, out var version) || version.Major != SupportedSchemaMajor)
+        {
+            error = $"Unsupported schemaVersion '{rawVersion}'; expected 2.x.";
+            return false;
+        }
+
+        error = string.Empty;
+        return true;
     }
 }
